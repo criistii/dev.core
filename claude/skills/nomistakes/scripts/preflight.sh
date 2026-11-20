@@ -61,7 +61,7 @@ fi
 say CONFIG "${CONFIG:-none}"
 
 BUILD=""; LIMIT=570; MAXLINES=1500; MAXFILES=30; TINYMAX=40
-SKIPS=(); PRECHECKS=(); EXTRAS=(); TESTROWS=(); NEVER=()
+SKIPS=(); PRECHECKS=(); EXTRAS=(); TESTROWS=(); NEVER=(); SENSITIVE=()
 if [ -n "$CONFIG" ]; then
   while IFS=$'\t' read -r k v rest; do
     case "$k" in
@@ -75,6 +75,7 @@ if [ -n "$CONFIG" ]; then
       tiny) TINYMAX=$v ;;
       testrow) TESTROWS+=("$v") ;;
       never) NEVER+=("$v") ;;
+      sensitive) SENSITIVE+=("$v") ;;
     esac
   done < <(awk '
     function ticks(line,    out, s) {   # every `...` item on the line, tab-separated
@@ -96,6 +97,7 @@ if [ -n "$CONFIG" ]; then
     }
     sec ~ /^build/ && /time limit/ { if (match($0, /[0-9]+/)) print "limit\t" substr($0, RSTART, RLENGTH); next }
     sec ~ /^skip/ { t = ticks($0); if (t != "") { n = split(t, a, "\t"); for (i = 1; i <= n; i++) print "skip\t" a[i] }; next }
+    sec ~ /^sensitive/ { t = ticks($0); if (t != "") { n = split(t, a, "\t"); for (i = 1; i <= n; i++) print "sensitive\t" a[i] }; next }
     sec ~ /^prechecks/ && /^- *`/ { t = ticks($0); split(t, a, "\t"); print "precheck\t" a[1]; next }
     sec ~ /^limits/ && /max diff/ {
       if (match($0, /[0-9]+/)) {
@@ -170,6 +172,19 @@ say FOCUS "${#FOCUS[@]} file(s), $lines changed line(s)$note"
 TINY=no
 [ "$lines" -le "$TINYMAX" ] && TINY=yes
 say TINY "$TINY"
+
+# Files under review that match the config's Sensitive paths get the security checklist.
+hits=()
+for f in "${FOCUS[@]}"; do
+  for g in "${SENSITIVE[@]}"; do [[ $f == $g ]] && { hits+=("$f"); break; }; done
+done
+if [ ${#hits[@]} -gt 0 ]; then
+  more=""
+  [ ${#hits[@]} -gt 3 ] && more=" and $(( ${#hits[@]} - 3 )) more"
+  say SECURITY "yes ($(printf '%s\n' "${hits[@]}" | head -3 | paste -sd ',' - | sed 's/,/, /g')$more)"
+else
+  say SECURITY no
+fi
 
 SIZE=go
 [ "$lines" -gt "$MAXLINES" ] && SIZE="ask-size: $lines changed lines (limit $MAXLINES)"

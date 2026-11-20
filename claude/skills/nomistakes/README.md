@@ -82,7 +82,7 @@ Those runs used default agents. The custom agents in `../../agents/` load only t
 |---|---|
 | `SKILL.md` | What the main session does, step by step |
 | `workflow.js` | The capped review → verify → fix → recheck loop |
-| `lenses/*.md` | Checklists: bugs, structure, concise, runtime |
+| `lenses/*.md` | Checklists: bugs, structure, concise, runtime, and security (added to the bugs review when the diff touches the config's Sensitive paths) |
 | `references/repo-config.md` | Per-repo config template and how it's drafted |
 | `scripts/preflight.sh` | Snapshot, scope, context, prechecks, quick baseline build |
 | `scripts/snapshot.sh` | Working-tree snapshots, revert or re-apply one change |

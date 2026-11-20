@@ -381,5 +381,21 @@ await test('brief reaches the lenses', baseArgs({ brief: '- Renamed Cart.add to 
   assert.ok(x.calls.every(c => c.prompt.includes('<parent-brief>') && c.prompt.includes('Cart.insert on purpose')))
 })
 
+// 28. Sensitive paths: the security checklist joins the bugs lens only, and only when flagged.
+await test('security flag -> bugs lens reads security.md', baseArgs({ security: true }), { Review: none }, (r, x) => {
+  assert.ok(x.calls.find(c => c.label === 'bugs').prompt.includes('/lenses/security.md'))
+  assert.ok(!x.calls.find(c => c.label === 'quality').prompt.includes('security.md'))
+  assert.equal(r.agents, 2, 'no extra agent')
+})
+await test('no security flag -> no security checklist', baseArgs(), { Review: none }, (r, x) => {
+  assert.ok(x.calls.every(c => !c.prompt.includes('security.md')))
+})
+await test('security flag on a tiny diff -> combined reviewer reads it', baseArgs({ security: true, tiny: true }), { Review: none }, (r, x) => {
+  assert.ok(x.calls[0].prompt.includes('/lenses/security.md'))
+})
+await test('security flag, inline lenses -> security text included', baseArgs({ security: true, lensDir: undefined, lenses: { bugs: 'B', structure: 'S', concise: 'C', security: 'SEC-CHECKLIST' } }), { Review: none }, (r, x) => {
+  assert.ok(x.calls.find(c => c.label === 'bugs').prompt.includes('SEC-CHECKLIST'))
+})
+
 console.log(results.join('\n'))
 process.exit(results.some(r => r.startsWith('FAIL')) ? 1 : 0)

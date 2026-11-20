@@ -35,7 +35,8 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
    - **Screens.** One row per screen or flow: the paths that should trigger it and the route to reach it, in the words the app shows.
    - **Variations.** Only what the docs say the app supports: orientations, languages, appearance.
 6. **Skip paths.** Lockfiles, generated code, project files (`*.pbxproj`), asset catalog JSON and vendored code.
-7. **Show the draft and ask once.** Show the draft to the user and ask with AskUserQuestion: "Use it", or "I'll edit it first" (wait for them). Then write the file. If they decline, run without a config, and expect noisier reviews.
+7. **Sensitive paths.** Where access rules, data access or authentication live: database or security rules, the data layer, sign-in and session code. Leave the section out if the repo has none.
+8. **Show the draft and ask once.** Show the draft to the user and ask with AskUserQuestion: "Use it", or "I'll edit it first" (wait for them). Then write the file. If they decline, run without a config, and expect noisier reviews.
 
 ## Template
 
@@ -84,6 +85,10 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 ## Skip paths
 - `**/project.pbxproj`, `**/Package.resolved`, `**/package-lock.json`, `**/Assets.xcassets/**/Contents.json`
 
+## Sensitive paths
+<!-- Optional. When a changed file matches, the bugs reviewer also applies the security checklist (no extra agent). -->
+- `firebase/**`, `DataPackage/**`, `App/Auth/**`   <!-- access rules, data access, authentication -->
+
 ## Prechecks
 - `command` (prints `SEVERITY|path:line|message` per issue)
 
@@ -102,7 +107,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 - `- command: \`…\``
 - `- also, when these paths change: \`glob\` → \`command\``
 - `- time limit: N`
-- backticked globs under Skip paths
+- backticked globs under Skip paths and Sensitive paths
 - `- \`command\`` under Prechecks
 - the two Limits lines
 - the Tests table rows
@@ -115,4 +120,5 @@ Everything else is read by the review agents as plain text.
   - The fixer runs the same script after each fix round.
 - **Tests:** after the loop, each row whose `paths` match a changed file runs. `related` rows get a filter built from `scripts/related-tests.sh`; `all` rows run unfiltered.
 - **Runtime:** only with `/nomistakes run`, after the tests. The main session reads this section itself: it runs `start`, hands the matching Screens rows to one agent that uses the app on the `target`, then runs `stop`. Findings are reported with a screenshot and never auto-fixed.
+- **Sensitive paths:** when a file under review matches, preflight prints `SECURITY: yes` and the bugs reviewer also applies `lenses/security.md`. List only paths where access or personal data is really at stake; matching everything just makes every run heavier.
 - **Waivers:** an "intentional" answer appends one line under "Intentional (waivers)".

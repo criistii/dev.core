@@ -274,14 +274,21 @@ const SYMBOL_TEXT = 'symbol: canonical form. Swift/Kotlin/C#/TS: Type.member (Sw
 const FORMAT_TEXT = 'Keep text short: a title under 12 words; mechanism, evidence and fix at most 2 sentences each.'
 const READ_ONLY = 'You are read-only: never edit, create, delete, stage or commit anything; run only commands that read (git diff/show/log/grep/ls-files, grep, find, cat, sed -n, head, tail, wc). No builds.'
 
-function checklist(lens) {
+// The security checklist joins the bug-hunting reviewer when the diff touches the
+// config's Sensitive paths (args.security). It's a checklist, not another agent.
+function lensFiles(lens) {
   const names = LENS_FILES[lens]
+  return A.security && (lens === 'bugs' || lens === 'combined') ? names.concat('security') : names
+}
+
+function checklist(lens) {
+  const names = lensFiles(lens)
   if (A.lenses) return names.map(n => `<checklist name="${n}">\n${A.lenses[n] || ''}\n</checklist>`).join('\n')
   return `Checklist file(s): ${names.map(n => `${A.lensDir}/${n}.md`).join(', ')}`
 }
 
 function scopeText(lens) {
-  const read = A.lenses ? '' : ` together with ${LENS_FILES[lens].length > 1 ? 'your checklist files' : 'your checklist file'}`
+  const read = A.lenses ? '' : ` together with ${lensFiles(lens).length > 1 ? 'your checklist files' : 'your checklist file'}`
   if (A.contextPath) {
     return `Start by reading ${A.contextPath}${read} in ONE turn (parallel Read calls). The context file lists the files to review and holds their frozen diff with 20 lines of context. Read more code only where you need it. Files listed there as "context only" were reviewed earlier: report on them only if the change under review breaks them.`
   }
@@ -633,7 +640,7 @@ if (!A.contextPath && !A.diffCmd) missing.push('contextPath or diffCmd')
 if (!A.lenses && !A.lensDir) missing.push('lensDir or lenses')
 if (missing.length) return { stop: `bad args: missing ${missing.join(', ')}`, rounds: 0, agents: 0 }
 
-log(`${A.mode === 'decisions' ? 'Applying your decisions' : A.tiny ? 'Small change: one combined reviewer' : 'Review: bugs + quality lenses'}${A.reportOnly ? ' · report only' : ''}`)
+log(`${A.mode === 'decisions' ? 'Applying your decisions' : A.tiny ? 'Small change: one combined reviewer' : 'Review: bugs + quality lenses'}${A.security ? ' · security checklist' : ''}${A.reportOnly ? ' · report only' : ''}`)
 
 let round = 0
 if (A.mode === 'decisions') {

@@ -63,7 +63,7 @@ It prints `KEY: value` lines ending with `STATUS:`. Act on STATUS:
 - `ask-size: …` → ask: continue, report only, or cancel.
 - `go` → continue.
 
-Keep these for later steps: PRECHECK lines (P0/P1 become questions, the rest go in the report), BASELINE and BASELINE_ERROR, PARTIALLY_STAGED, TESTROW, NEVER_USE, LEDGER.
+Keep these for later steps: PRECHECK lines (P0/P1 become questions, the rest go in the report), BASELINE and BASELINE_ERROR, SECURITY, PARTIALLY_STAGED, TESTROW, NEVER_USE, LEDGER.
 
 ## 2. Review loop (one Workflow call)
 Call the Workflow tool with `scriptPath: WORKFLOW` and these `args` (a JSON object, not a string):
@@ -71,14 +71,15 @@ Call the Workflow tool with `scriptPath: WORKFLOW` and these `args` (a JSON obje
 { "repoRoot": ROOT, "skillDir": SKILL_DIR, "mode": "review", "reportOnly": <true for report>, "tiny": <true if TINY is yes>,
   "beforeTree": BEFORE, "contextPath": CONTEXT, "lensDir": LENSDIR, "configPath": CONFIG,
   "build": { "script": BUILD_SCRIPT, "timeout": BUILD_LIMIT },
-  "baseline": "parallel", "baselineFailed": true,
+  "baseline": "parallel", "baselineFailed": true, "security": true,
   "ledger": LEDGER, "brief": <the brief from step 0> }
 ```
 - `configPath`: leave it out if CONFIG is none.
 - `build`: leave it out if BUILD is none.
 - `baseline`: include only if BASELINE is `parallel`.
 - `baselineFailed`: include only if BASELINE starts with `fail`.
-- **If WORKFLOW is INLINE:** Read `S/workflow.js` and pass it as `script`. Replace `lensDir` with `"lenses": {"bugs": …, "structure": …, "concise": …}` holding the text of LENSDIR's three files.
+- `security`: include only if SECURITY starts with `yes`. The bugs reviewer (or the combined one) then also applies `lenses/security.md`; there's no extra agent.
+- **If WORKFLOW is INLINE:** Read `S/workflow.js` and pass it as `script`. Replace `lensDir` with `"lenses": {"bugs": …, "structure": …, "concise": …}` holding the text of LENSDIR's three files, plus `"security": …` with `security.md`'s text when SECURITY is yes.
 
 Say it's running (`/workflows` shows progress), then wait for the completion notification; don't poll. From the notification, keep `subagent_tokens` and `duration_ms` for the cost line.
 
@@ -178,7 +179,8 @@ S/scripts/finish.sh --before BEFORE --verdict "<verdict>" --mode <review|report>
 <report body>
 EOF
 ```
-Pass `--partial` when the run was degraded or hit the agent limit, so its files are reviewed again next time.
+- `--tokens` is the **raw** sum of `subagent_tokens` as the notifications give it (e.g. `253418`), never thousands. finish.sh refuses a number under 1000 when agents ran.
+- Pass `--partial` when the run was degraded or hit the agent limit, so its files are reviewed again next time.
 
 Print the body followed by finish.sh's lines:
 ```
@@ -190,6 +192,7 @@ Your decisions   applied … / left as is … / added to waivers …
 Still open       <severity> <path:line> — <title> — <why open>
 Minor …    Unverified …    Pre-existing (outside your diff, untouched) …
 Checks           precheck ✓/✗ · build ✓/✗ · <row> <passed>/<total> ✓/✗ · …
+Security         checklist applied (<files from SECURITY>)   (only when SECURITY was yes)
 Runtime          <screen> ✓ · <screen> <n> finding(s) · …   or   skipped: <why>   (only with run)
                  <severity> <screen> — <title> — <screenshot path>
 No test covers   <files>

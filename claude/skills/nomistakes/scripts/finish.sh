@@ -3,6 +3,7 @@
 #
 #   finish.sh --before TREE --verdict VERDICT [--mode review|report] [--partial]
 #             [--agents N] [--tokens N] [--seconds N] [--build-seconds N]  < report-body.md
+#   --tokens is the raw token count (the sum of the workflows' subagent_tokens), not thousands.
 #
 # Takes the final snapshot (refs/worktree/nomistakes/after), records which file versions
 # were reviewed so the next run skips them while unchanged (not with --partial, i.e. when a
@@ -27,6 +28,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$before" ] && [ -n "$verdict" ] || { echo "usage: finish.sh --before TREE --verdict VERDICT ..." >&2; exit 2; }
+# --tokens is the raw subagent_tokens sum. A run with agents never spends under 1000, so
+# a smaller number is almost certainly thousands ("253" for 253k): refuse before writing.
+case "$tokens" in ''|*[!0-9]*) echo "finish.sh: --tokens must be a whole number of tokens, e.g. 253418" >&2; exit 2 ;; esac
+if [ "${agents:-0}" -gt 0 ] && [ "$tokens" -lt 1000 ]; then
+  echo "finish.sh: --tokens $tokens looks like thousands; pass the raw subagent_tokens sum (e.g. ${tokens}000 or the exact number). Nothing was written." >&2
+  exit 2
+fi
 
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
