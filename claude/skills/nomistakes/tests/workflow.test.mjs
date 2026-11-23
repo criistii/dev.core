@@ -397,5 +397,61 @@ await test('security flag, inline lenses -> security text included', baseArgs({ 
   assert.ok(x.calls.find(c => c.label === 'bugs').prompt.includes('SEC-CHECKLIST'))
 })
 
+// ---- Lite mode ----
+const liteF = (o = {}) => Object.assign(finding(), { outcome: 'reported', notFixedBecause: '', fixes: [], treeBefore: '', treeAfter: '', files: [] }, o)
+const T1 = '1'.repeat(40), T2 = '2'.repeat(40)
+
+// 32. One agent; fixed, asked, unverified and minor land in the right buckets.
+await test('lite -> one agent, routing', baseArgs({ mode: 'lite', baseline: 'parallel' }), {
+  Review: (p, o) => {
+    assert.equal(o.agentType, 'nomistakes-lite')
+    assert.ok(p.includes('concise.md') && p.includes('Step 1, escalate'))
+    return { escalate: '', treeAfter: T2, skipped: [], findings: [
+      liteF({ severity: 'P1', category: 'crash', outcome: 'fixed', treeBefore: 'a'.repeat(40), treeAfter: T1, files: ['Sources/A.swift'] }),
+      liteF({ severity: 'P3', category: 'simplify', outcome: 'fixed', treeBefore: T1, treeAfter: T2, files: ['Sources/A.swift'] }),
+      liteF({ severity: 'P2', notFixedBecause: 'multiple-fixes' }),
+      liteF({ severity: 'P2', notFixedBecause: 'uncertain' }),
+      liteF({ severity: 'minor', category: 'idiom' }),
+    ] }
+  },
+}, (r, x) => {
+  assert.equal(r.agents, 1, 'no verifier, recheck or baseline agent')
+  assert.ok(!phases(x).includes('Build'))
+  assert.equal(r.fixed.length, 2)
+  assert.equal(r.fixed[1].treeBefore, T1, 'per-fix trees kept when they chain')
+  assert.equal(r.ask.length, 1)
+  assert.equal(r.unverified.length, 1)
+  assert.equal(r.minor.length, 1)
+  assert.equal(r.finalTree, T2)
+})
+
+// 33. Escalation: nothing routed, the reason comes back.
+await test('lite -> escalate', baseArgs({ mode: 'lite' }), {
+  Review: () => ({ escalate: 'changes the persisted key "visits"', treeAfter: 'a'.repeat(40), skipped: [], findings: [] }),
+}, r => { assert.equal(r.escalate, 'changes the persisted key "visits"'); assert.ok(r.stop.startsWith('needs the full review')); assert.equal(r.fixed.length, 0) })
+
+// 34. Report only: nothing counts as fixed; would-fix items are listed.
+await test('lite report only -> would fix', baseArgs({ mode: 'lite', reportOnly: true }), {
+  Review: p => { assert.ok(p.includes('report-only run: edit nothing')); return { escalate: '', treeAfter: 'a'.repeat(40), skipped: [], findings: [liteF({ severity: 'P2' })] } },
+}, r => { assert.equal(r.wouldFix.length, 1); assert.equal(r.fixed.length, 0); assert.equal(r.stop, 'report only') })
+
+// 35. Decisions after a lite run: applied by the fixer, no recheck.
+await test('lite decisions -> no recheck', baseArgs({ mode: 'decisions', lite: true, apply: [{ fp: 'x|y|logic', path: 'Sources/A.swift', symbol: 'Y.y()', category: 'logic', severity: 'P2', title: 't', mechanism: 'm', lines: [1, 2], chosenFix: 'B' }] }), {
+  Fix: okFixer(),
+}, (r, x) => { assert.equal(r.fixed.length, 1); assert.ok(!phases(x).includes('Recheck')); assert.equal(r.agents, 1) })
+
+// 36. Lite fixes without per-fix snapshots: undone together.
+await test('lite batched snapshots -> coarse trees', baseArgs({ mode: 'lite' }), {
+  Review: () => ({ escalate: '', treeAfter: T2, skipped: [], findings: [
+    liteF({ outcome: 'fixed', treeBefore: 'a'.repeat(40), treeAfter: T2, files: ['A'] }),
+    liteF({ outcome: 'fixed', treeBefore: T2, treeAfter: T2, files: ['A'] }),
+  ] }),
+}, (r, x) => { assert.ok(r.fixed.every(f => f.treeBefore === 'a'.repeat(40) && f.treeAfter === T2)); assert.ok(x.logs.some(l => l.includes("didn't snapshot each fix"))) })
+
+// 37. Security flag reaches the lite reviewer.
+await test('lite + security -> checklist included', baseArgs({ mode: 'lite', security: true }), {
+  Review: p => { assert.ok(p.includes('/lenses/security.md')); return { escalate: '', treeAfter: 'a'.repeat(40), skipped: [], findings: [] } },
+}, r => assert.equal(r.stop, 'lite: nothing certain to fix'))
+
 console.log(results.join('\n'))
 process.exit(results.some(r => r.startsWith('FAIL')) ? 1 : 0)

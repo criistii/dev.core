@@ -3,7 +3,7 @@ export const meta = {
   description: 'Pre-commit review loop: specialist lenses, skeptic verifier, capped auto-fix, recheck of the fixes',
   whenToUse: 'Started by the /nomistakes skill with prepared args. Not for direct use.',
   phases: [
-    { title: 'Review', detail: 'bugs and quality lenses (one combined reviewer for tiny diffs)' },
+    { title: 'Review', detail: 'bugs and quality lenses (one combined reviewer for tiny diffs; one reviewer-fixer in lite mode)' },
     { title: 'Build', detail: 'baseline build, in parallel with the review' },
     { title: 'Verify', detail: 'a skeptic tries to refute each actionable finding' },
     { title: 'Fix', detail: 'one fixer applies confirmed findings, then builds' },
@@ -36,14 +36,17 @@ const VERIFY_ASK = [
 ]
 // Lens -> checklist files. "quality" merges structure + concise; "combined" is the single
 // reviewer used for tiny diffs.
-const LENS_FILES = { bugs: ['bugs'], quality: ['structure', 'concise'], combined: ['bugs', 'structure', 'concise'], recheck: ['bugs'] }
+const LENS_FILES = { bugs: ['bugs'], quality: ['structure', 'concise'], combined: ['bugs', 'structure', 'concise'], lite: ['bugs', 'structure', 'concise'], recheck: ['bugs'] }
 const LENS_ROLE = {
   bugs: 'the bugs lens: defects the change introduces or exposes',
   quality: 'the quality lens: wrong layer, duplication, dead code, and code that could be more concise',
   combined: 'the only reviewer of this small change: bugs, structure and conciseness',
 }
-const MODEL = { bugs: 'opus', quality: 'sonnet', combined: 'opus', verifier: 'opus', fixer: 'sonnet', runner: 'haiku' }
-const EFFORT = { bugs: 'high', quality: 'medium', combined: 'high', verifier: 'high', fixer: 'medium', runner: 'low' }
+const MODEL = { bugs: 'opus', quality: 'sonnet', combined: 'opus', verifier: 'opus', fixer: 'sonnet', runner: 'haiku', lite: 'opus' }
+const EFFORT = { bugs: 'high', quality: 'medium', combined: 'high', verifier: 'high', fixer: 'medium', runner: 'low', lite: 'medium' }
+// Lite mode: one agent reviews with all checklists and applies only certain fixes, in one
+// pass. No verifier, no recheck; the main session's build and related tests check the fixes.
+const LITE_TOOL_BUDGET = 12
 const HASH_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 // ---------------------------------------------------------------------------------------
@@ -130,6 +133,28 @@ const FIX_RESULT = {
     },
   },
   required: ['status', 'treeBefore', 'treeAfter', 'applied', 'build'],
+}
+const LITE_FINDING = {
+  type: 'object',
+  properties: Object.assign({}, FINDING.properties, {
+    outcome: { type: 'string', enum: ['fixed', 'reported'] },
+    notFixedBecause: { type: 'string', enum: ['', 'uncertain', ...VERIFY_ASK.filter(Boolean)], description: 'for a reported P0–P3 finding: why you did not fix it' },
+    fixes: { type: 'array', items: { type: 'string', maxLength: 600 }, maxItems: 2 },
+    treeBefore: { type: 'string' },
+    treeAfter: { type: 'string' },
+    files: { type: 'array', items: { type: 'string' } },
+  }),
+  required: FINDING.required.concat(['outcome', 'notFixedBecause', 'fixes', 'treeBefore', 'treeAfter', 'files']),
+}
+const LITE_RESULT = {
+  type: 'object',
+  properties: {
+    escalate: { type: 'string', description: 'why this change needs the full review, or "" (then nothing was edited)' },
+    findings: { type: 'array', items: LITE_FINDING, maxItems: MAX_FINDINGS },
+    treeAfter: { type: 'string' },
+    skipped: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['escalate', 'findings', 'treeAfter', 'skipped'],
 }
 const RUN_RESULT = {
   type: 'object',
@@ -278,7 +303,7 @@ const READ_ONLY = 'You are read-only: never edit, create, delete, stage or commi
 // config's Sensitive paths (args.security). It's a checklist, not another agent.
 function lensFiles(lens) {
   const names = LENS_FILES[lens]
-  return A.security && (lens === 'bugs' || lens === 'combined') ? names.concat('security') : names
+  return A.security && (lens === 'bugs' || lens === 'combined' || lens === 'lite') ? names.concat('security') : names
 }
 
 function checklist(lens) {
@@ -427,6 +452,74 @@ function runnerPrompt() {
   return `Run this exact command once and report its result. Do nothing else: no edits, no other commands, no retries.
   ${S}/scripts/run.sh -C "${repo}" ${buildLimit} ${buildArgs}
 Use the Bash tool with timeout 600000. The output ends with "RESULT: <result> (exit N, Ss)". Return that result, the first line under "--- first errors ---" (or "" if there is none), and S as seconds.`
+}
+
+function litePrompt() {
+  const edits = A.reportOnly
+    ? 'This is a report-only run: edit nothing. Where you would fix something, report it with outcome "reported" and notFixedBecause "".'
+    : `Fix a finding yourself only when ALL hold: the code clearly shows the defect; there is one obvious, local fix; behaviour stays the same apart from removing the defect; it stays inside the changed files; it touches no project/build files, layouts, translations, persisted formats, access rules or public API; it adds no file and no test. Everything else: outcome "reported", with notFixedBecause (${['uncertain', ...VERIFY_ASK.filter(Boolean)].join(', ')}) and up to 2 fix sketches.
+Right after EACH fix run ${S}/scripts/snapshot.sh -C "${repo}" and use its output as that fix's treeAfter; its treeBefore is the previous fix's treeAfter (the first one's is ${tree}). Don't build or run tests: the session does that next.`
+  return `You are the single reviewer of /nomistakes lite, a fast pre-commit review of a small change: bugs, structure and conciseness in one pass, and you apply the fixes that are certain. The session that started you wrote the code; you are the fresh eyes.
+
+${COMMON}
+
+${checklist('lite')}
+
+${scopeText('lite')}
+Skip files that match the config's skip paths.
+
+Step 1, escalate: if the change alters a public API used outside the changed files, a persisted format or schema, or access rules; or spreads across many files; or has a P0–P1 problem whose fix isn't obvious: stop right there, edit nothing, and return escalate with one sentence why. Otherwise escalate is "".
+Step 2, review: after the first read, use at most about ${LITE_TOOL_BUDGET} more tool calls. Read callers only when a signature, return value or contract changed. Prefer a few certain findings to many weak ones; an empty list is fine.
+Step 3, fix: ${edits}
+Never stage, commit, stash, reset, checkout or restore with git; never delete files; never write new tests.
+
+Already known; do not report again:
+${knownText()}
+
+Allowed categories: ${CATS.join(', ')}.
+${SEVERITY_TEXT}
+origin: "introduced" or "pre-existing" (at most 3, never fixed). causedByFix: "". For a reported finding, treeBefore/treeAfter are "" and files is [].
+${SYMBOL_TEXT}
+${FORMAT_TEXT}
+Return at most ${MAX_FINDINGS} findings, and treeAfter = the last snapshot (or ${tree} if you edited nothing).`
+}
+
+// Lite: map the single agent's findings onto the usual result buckets.
+function routeLite(out) {
+  let prev = tree
+  let chainOk = true
+  for (const f of out.findings || []) {
+    f.lens = 'lite'
+    f.lines = Array.isArray(f.lines) && f.lines.length === 2 ? f.lines : [0, 0]
+    f.fp = fpOf(f)
+    f.fixes = (f.fixes && f.fixes.length ? f.fixes : [f.fix]).filter(Boolean).slice(0, 2)
+    if (f.outcome === 'fixed' && !A.reportOnly) {
+      if (f.treeBefore !== prev || !HASH_RE.test(f.treeAfter || '') || f.treeBefore === f.treeAfter) chainOk = false
+      prev = f.treeAfter
+      remember(f, 'fixed')
+      R.fixed.push(f)
+      continue
+    }
+    if (f.origin === 'pre-existing') { bucket(f, 'preexisting'); continue }
+    if (f.severity === 'minor') { bucket(f, 'minor'); continue }
+    if (f.category === 'test-gap') {
+      if (rank(f.severity) <= rank('P2')) ask(f, 'tests', '', false)
+      else { f.note = 'test coverage note: tests are never added automatically'; bucket(f, 'minor') }
+      continue
+    }
+    if (A.reportOnly && !f.notFixedBecause) { bucket(f, 'wouldFix'); continue }
+    if (f.notFixedBecause === 'uncertain' || !f.notFixedBecause) {
+      rank(f.severity) <= rank('P1') ? ask(f, 'uncertain', 'not verified (lite)', false) : bucket(f, 'unverified')
+      continue
+    }
+    ask(f, f.notFixedBecause, '', false)
+  }
+  const finalOk = typeof out.treeAfter === 'string' && HASH_RE.test(out.treeAfter)
+  if (!chainOk) {
+    log("The lite reviewer didn't snapshot each fix; undoing one of them undoes all of them")
+    for (const f of R.fixed) Object.assign(f, { treeBefore: A.beforeTree, treeAfter: finalOk ? out.treeAfter : f.treeAfter, coarse: true })
+  }
+  if (finalOk) tree = out.treeAfter
 }
 
 // ---------------------------------------------------------------------------------------
@@ -623,7 +716,7 @@ function finish() {
   })
   const withTrees = f => Object.assign(brief(f), { treeBefore: f.treeBefore || '', treeAfter: f.treeAfter || '', files: f.files || [] })
   return {
-    stop: R.stop, rounds: R.rounds, agents: agentsUsed, degraded: R.degraded, capped: R.capped,
+    stop: R.stop, rounds: R.rounds, agents: agentsUsed, degraded: R.degraded, capped: R.capped, escalate: R.escalate || '',
     baseline: R.baseline, startTree: A.beforeTree, finalTree: tree,
     fixed: uniq(R.fixed).map(withTrees), ask: uniq(R.ask).map(full), atLimit: uniq(R.atLimit).map(full),
     unverified: uniq(R.unverified).map(full), wouldFix: uniq(R.wouldFix).map(full),
@@ -640,7 +733,21 @@ if (!A.contextPath && !A.diffCmd) missing.push('contextPath or diffCmd')
 if (!A.lenses && !A.lensDir) missing.push('lensDir or lenses')
 if (missing.length) return { stop: `bad args: missing ${missing.join(', ')}`, rounds: 0, agents: 0 }
 
-log(`${A.mode === 'decisions' ? 'Applying your decisions' : A.tiny ? 'Small change: one combined reviewer' : 'Review: bugs + quality lenses'}${A.security ? ' · security checklist' : ''}${A.reportOnly ? ' · report only' : ''}`)
+log(`${A.mode === 'decisions' ? 'Applying your decisions' : A.mode === 'lite' ? 'Lite: one reviewer that fixes what is certain' : A.tiny ? 'Small change: one combined reviewer' : 'Review: bugs + quality lenses'}${A.security ? ' · security checklist' : ''}${A.reportOnly ? ' · report only' : ''}`)
+
+if (A.mode === 'lite') {
+  R.rounds = 1
+  const out = await spawn('lite', litePrompt(), {
+    agentType: 'nomistakes-lite', schema: LITE_RESULT, model: MODEL.lite, effort: EFFORT.lite, phase: 'Review', label: 'lite review',
+  })
+  if (!out) { R.degraded.push('lite (round 1)'); R.stop = 'the lite reviewer failed'; return finish() }
+  if (out.skipped && out.skipped.length) R.notes.push(`lite did not check: ${out.skipped.join('; ')}`)
+  if (out.escalate) { R.escalate = out.escalate; R.stop = `needs the full review: ${out.escalate}`; return finish() }
+  routeLite(out)
+  log(`Lite: ${R.fixed.length} fixed, ${R.ask.length} to decide, ${R.minor.length} minor`)
+  R.stop = A.reportOnly ? 'report only' : R.fixed.length ? 'lite: fixed what was certain' : 'lite: nothing certain to fix'
+  return finish()
+}
 
 let round = 0
 if (A.mode === 'decisions') {
@@ -648,6 +755,7 @@ if (A.mode === 'decisions') {
   if (!items.length) { R.stop = 'no decisions to apply'; return finish() }
   const tasks = items.map(d => fixTask(remember(Object.assign({ origin: 'introduced', lens: 'you' }, d), 'pending')))
   if (!(await runFixer(tasks, 'your decisions'))) return finish()
+  if (A.lite) { R.stop = 'lite: decisions applied (no recheck; the tests check them)'; return finish() }
   round = 1
 } else if (A.baseline === 'parallel' && buildArgs) {
   // Started now, awaited only before the first fix: the build overlaps the review.

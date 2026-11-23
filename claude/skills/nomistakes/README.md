@@ -3,7 +3,8 @@
 A Claude Code skill to run before committing. Specialist agents review your uncommitted changes and fix what they find, in a loop with hard limits. You're asked only about things that need your decision. The run ends with the build and the tests related to what changed.
 
 ```
-/nomistakes            review, fix, ask, test
+/nomistakes            review, fix, ask, test, measure coverage
+/nomistakes lite       fast pass for small changes: one reviewer, certain fixes only, related unit tests
 /nomistakes report     same review, but nothing is edited and nothing is asked
 /nomistakes full       also re-review files already reviewed in an earlier run
 /nomistakes run        also run the app and check the screens the change touches
@@ -36,8 +37,9 @@ The session that invokes `/nomistakes` is the **parent thread**, and the review 
      - at most 15 fixes and 4 builds per round.
 3. **Questions.** Tests start in the background while you answer. Your answers can apply a fix, leave the code as is, or mark it intentional (it's added to the repo's waiver list). Only what your answers changed is re-reviewed, at most 2 times. Answers are remembered.
 4. **Tests.** `scripts/related-tests.sh` finds the related tests by naming convention and by references to the changed types. Rows marked `all` in the config always run in full.
-5. **Runtime check** (only with `run`, and only in a repo whose config has a "Runtime" section). The config's `start` command gets the app running against a test backend, in an iOS simulator or at a local address for the browser. One agent (Sonnet) signs in and uses the screens whose paths the change touches, with a screenshot for every finding. The config's `stop` command takes it all down. The main session looks at each screenshot before a finding counts. Nothing is auto-fixed.
-6. **Report** (`scripts/finish.sh`). It shows:
+5. **Coverage** (full mode). The tests run with coverage on: xcodebuild, `swift test`, Jest and Vitest are supported. `scripts/diff-coverage.sh` then reports which changed lines no test ran. The session sorts untested logic (branches, calculations, data mapping, error paths) from code that doesn't need a unit test, and asks whether to add tests for the missing cases. A test written for a nomistakes fix has to fail with that fix undone, or it doesn't count.
+6. **Runtime check** (only with `run`, and only in a repo whose config has a "Runtime" section). The config's `start` command gets the app running against a test backend, in an iOS simulator or at a local address for the browser. One agent (Sonnet) signs in and uses the screens whose paths the change touches, with a screenshot for every finding. The config's `stop` command takes it all down. The main session looks at each screenshot before a finding counts. Nothing is auto-fixed.
+7. **Report** (`scripts/finish.sh`). It shows:
    - the verdict;
    - what was fixed, what's still open, and the minor findings;
    - the checks;
@@ -46,6 +48,18 @@ The session that invokes `/nomistakes` is the **parent thread**, and the review 
    - a one-line undo.
 
 It never stages, commits or pushes.
+
+## Lite mode
+`/nomistakes lite` is for small changes, when speed matters more than the last bit of depth.
+- **One reviewer** (Opus, medium effort, `nomistakes-lite`) applies all three checklists in one pass, plus the security checklist on sensitive paths. It gets 40 lines of context around each change and a budget of about 12 tool calls.
+- **It fixes only what's certain:** one obvious, local, behaviour-preserving fix. Everything else is reported, with the reason it wasn't fixed. That's the stand-in for the skeptic.
+- **No verifier, no recheck, no baseline build.** The related unit tests build the code and check the fixes. A fix that breaks the build or a test is reverted.
+- **Not run:** the `all` test rows (UI, integration, rules) and the coverage check. The report lists them, so the verdict is READY WITH NOTES at best.
+- **Escalation to the full review:**
+  - changes over the config's `lite diff` limit (80 lines by default), or touching sensitive paths, are sent there by preflight;
+  - the reviewer itself stops, before editing anything, when the change alters a public API, a persisted format or access rules.
+
+Use lite while iterating, and the full mode once before a feature's final commit.
 
 ## Per-repo config
 The first run in a repo drafts `.claude/nomistakes.md` and asks you to confirm it. The config holds:
@@ -75,7 +89,7 @@ Measured on a small Swift package with 5 planted issues:
 - **Before this version:** 6 agents, 322k tokens, 107 s.
 - **This version:** 5 agents, 270k tokens, 97 s, with preflight taking 2 s.
 
-Those runs used default agents. The custom agents in `../../agents/` load only the 1–5 tools they need, so they should cost less per agent in a normal session; that hasn't been measured yet. Each report's Cost line shows real numbers, and `history.jsonl` keeps them.
+Those runs used default agents. In real Plate runs with the custom agents, which load only the tools they need, each agent starts at 11–20k tokens instead of about 50k. Each report's Cost line shows real numbers, and `history.jsonl` keeps them.
 
 ## Files
 | Path | Purpose |
@@ -89,9 +103,10 @@ Those runs used default agents. The custom agents in `../../agents/` load only t
 | `scripts/run.sh` | Runs a build or test with a time limit; prints `RESULT: ok/fail/infra/timeout` |
 | `scripts/precheck.sh` | Cross-repo checks: conflict markers, secrets, build output, large files |
 | `scripts/related-tests.sh` | Finds the tests related to the changed files |
+| `scripts/diff-coverage.sh` | Which changed lines the tests ran, from an `.xcresult`, a SwiftPM package or an lcov file |
 | `scripts/finish.sh` | Final snapshot, review record, history, saved report, undo line |
 | `scripts/commit-hook.sh` | The commit reminder hook |
-| `tests/workflow.test.mjs` | 27 deterministic tests of the loop with stub agents |
+| `tests/workflow.test.mjs` | 37 deterministic tests of the loop, lite mode included, with stub agents |
 
 ## Requirements
 - Claude Code with the Workflow tool

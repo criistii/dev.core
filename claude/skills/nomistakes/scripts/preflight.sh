@@ -1,9 +1,11 @@
 #!/bin/bash
 # nomistakes: everything before the review, in one call.
 #
-#   preflight.sh [--full] [--scratch DIR] [--cwd DIR] [--no-config]
+#   preflight.sh [--full] [--lite] [--scratch DIR] [--cwd DIR] [--no-config]
 #
 #   --full       review every changed file, not only the ones changed since the last run
+#   --lite       prepare a lite run: wider diff context, no baseline build, and a LITE line
+#                saying whether the change is small and safe enough for it
 #   --scratch    the session's scratchpad (used when .git/ is outside the working directory)
 #   --cwd        the session's working directory (default: $PWD)
 #   --no-config  run without .claude/nomistakes.md (the user declined to create one)
@@ -18,11 +20,13 @@ set -o pipefail
 S=$(cd "$(dirname "$0")/.." && pwd)
 SESSION_CWD=$PWD
 full=0
+lite=0
 scratch=""
 noconfig=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --full) full=1 ;;
+    --lite) lite=1 ;;
     --scratch) scratch=$2; shift ;;
     --cwd) SESSION_CWD=$2; shift ;;
     --no-config) noconfig=1 ;;
@@ -60,7 +64,7 @@ if [ ! -f "$CONFIG" ]; then
 fi
 say CONFIG "${CONFIG:-none}"
 
-BUILD=""; LIMIT=570; MAXLINES=1500; MAXFILES=30; TINYMAX=40
+BUILD=""; LIMIT=570; MAXLINES=1500; MAXFILES=30; TINYMAX=40; LITEMAX=80
 SKIPS=(); PRECHECKS=(); EXTRAS=(); TESTROWS=(); NEVER=(); SENSITIVE=()
 if [ -n "$CONFIG" ]; then
   while IFS=$'\t' read -r k v rest; do
@@ -73,6 +77,7 @@ if [ -n "$CONFIG" ]; then
       maxlines) MAXLINES=$v ;;
       maxfiles) MAXFILES=$v ;;
       tiny) TINYMAX=$v ;;
+      lite) LITEMAX=$v ;;
       testrow) TESTROWS+=("$v") ;;
       never) NEVER+=("$v") ;;
       sensitive) SENSITIVE+=("$v") ;;
@@ -108,6 +113,7 @@ if [ -n "$CONFIG" ]; then
       next
     }
     sec ~ /^limits/ && /tiny/ { if (match($0, /[0-9]+/)) print "tiny\t" substr($0, RSTART, RLENGTH); next }
+    sec ~ /^limits/ && /lite/ { if (match($0, /[0-9]+/)) print "lite\t" substr($0, RSTART, RLENGTH); next }
     sec ~ /^tests/ && /^\|/ && !/^\| *-/ && !/^\| *name *\|/ { print "testrow\t" $0; next }
     sec ~ /^never use/ && /^- / { print "never\t" substr($0, 3); next }
   ' "$CONFIG")
@@ -186,6 +192,12 @@ else
   say SECURITY no
 fi
 
+if [ $lite = 1 ]; then
+  if [ "$lines" -gt "$LITEMAX" ]; then say LITE "escalate ($lines changed lines; lite covers up to $LITEMAX)"
+  elif [ ${#hits[@]} -gt 0 ]; then say LITE "escalate (touches sensitive paths)"
+  else say LITE ok; fi
+fi
+
 SIZE=go
 [ "$lines" -gt "$MAXLINES" ] && SIZE="ask-size: $lines changed lines (limit $MAXLINES)"
 [ ${#FOCUS[@]} -gt "$MAXFILES" ] && SIZE="ask-size: ${#FOCUS[@]} files (limit $MAXFILES)"
@@ -215,8 +227,10 @@ CTX="$RUN/context.md"
     printf '\n## Also changed, reviewed in an earlier run and unchanged since (context only; do not review)\n'
     for f in "${FILES[@]}"; do in_focus "$f" || printf -- '- %s\n' "$f"; done
   fi
-  printf '\n## Diff of the files to review (frozen snapshot, 20 lines of context)\n```diff\n'
-  gdiff -M -U20 "$HEADSHA" "$BEFORE" -- "${DIFFPATHS[@]}"
+  ctxn=20
+  [ $lite = 1 ] && ctxn=40   # one agent, small budget: more context up front, fewer reads
+  printf '\n## Diff of the files to review (frozen snapshot, %d lines of context)\n```diff\n' "$ctxn"
+  gdiff -M -U$ctxn "$HEADSHA" "$BEFORE" -- "${DIFFPATHS[@]}"
   printf '```\n'
 } > "$CTX"
 say CONTEXT "$CTX"
@@ -244,7 +258,9 @@ fi
 # with the review. "Quick" = the last run's baseline took <= 30 s, or (first run) the
 # command isn't one of the known slow toolchains.
 BASELINE=none
-if [ -n "$BUILDCMD" ]; then
+if [ $lite = 1 ]; then
+  BASELINE="skipped (lite: the test run builds)"
+elif [ -n "$BUILDCMD" ]; then
   BASELINE=parallel
   last_build=""
   [ -f "$GITDIR/history.jsonl" ] && last_build=$(tail -n 1 "$GITDIR/history.jsonl" | perl -MJSON::PP -ne 'my $j = eval { decode_json($_) } || {}; print $j->{buildSeconds} // ""')

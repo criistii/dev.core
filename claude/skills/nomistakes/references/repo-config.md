@@ -57,6 +57,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 
 - Naming: `Foo.swift` → suite `FooTests` (struct name inside the file; one file may hold several suites).
 - Needs: e.g. a local database or emulator (the script starts it), Node.
+- Coverage: on   <!-- full runs add the runner's coverage flag (xcodebuild, swift test, jest, vitest) and report untested changed lines; "off" skips it -->
 
 ## Never use
 - e.g. simulator "My iPad" for UI tests: it holds the owner's real session.
@@ -95,6 +96,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 ## Limits
 - max diff before asking: 1500 changed lines or 30 files
 - tiny diff: 40 changed lines   <!-- at or below this, one combined reviewer replaces the two lenses -->
+- lite diff: 80 changed lines   <!-- "/nomistakes lite" sends bigger changes to the full review -->
 
 ## Intentional (waivers)
 <!-- Added when you answer "intentional". Reviewers never report these. -->
@@ -109,7 +111,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 - `- time limit: N`
 - backticked globs under Skip paths and Sensitive paths
 - `- \`command\`` under Prechecks
-- the two Limits lines
+- the Limits lines
 - the Tests table rows
 
 Everything else is read by the review agents as plain text.

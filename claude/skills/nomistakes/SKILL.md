@@ -1,9 +1,9 @@
 ---
 name: nomistakes
-description: Pre-commit review of your uncommitted changes. The session briefs the reviewers on what changed and why. A bugs lens and a quality lens (one combined reviewer for tiny diffs), a skeptic verifier and a capped auto-fix loop make a best-effort fix. Questions go to the session first and to you only when it can't answer. It runs the build and the related tests, and the session decides whether the work is complete. "/nomistakes report" reviews without editing; "/nomistakes full" re-reviews files already reviewed in an earlier run; "/nomistakes run" also runs the app (an iOS simulator or a browser) and checks the screens the change touches.
-argument-hint: "[report] [full] [run]"
+description: Pre-commit review of your uncommitted changes. The session briefs the reviewers on what changed and why. A bugs lens and a quality lens (one combined reviewer for tiny diffs), a skeptic verifier and a capped auto-fix loop make a best-effort fix. Questions go to the session first and to you only when it can't answer. It runs the build and the related tests, and the session decides whether the work is complete. "/nomistakes lite" is a fast single-reviewer pass for small changes; "/nomistakes report" reviews without editing; "/nomistakes full" re-reviews files already reviewed in an earlier run; "/nomistakes run" also runs the app (an iOS simulator or a browser) and checks the screens the change touches.
+argument-hint: "[lite] [report] [full] [run]"
 disable-model-invocation: true
-allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git rev-parse:*), Bash(git ls-files:*), Bash(git show:*), Bash(git log:*), Bash(~/.claude/skills/nomistakes/scripts/preflight.sh:*), Bash(~/.claude/skills/nomistakes/scripts/related-tests.sh:*), Bash(~/.claude/skills/nomistakes/scripts/run.sh:*), Bash(~/.claude/skills/nomistakes/scripts/snapshot.sh:*), Bash(~/.claude/skills/nomistakes/scripts/finish.sh:*), Bash(mkdir -p:*), Read, Grep, Glob
+allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git rev-parse:*), Bash(git ls-files:*), Bash(git show:*), Bash(git log:*), Bash(~/.claude/skills/nomistakes/scripts/preflight.sh:*), Bash(~/.claude/skills/nomistakes/scripts/related-tests.sh:*), Bash(~/.claude/skills/nomistakes/scripts/run.sh:*), Bash(~/.claude/skills/nomistakes/scripts/snapshot.sh:*), Bash(~/.claude/skills/nomistakes/scripts/finish.sh:*), Bash(~/.claude/skills/nomistakes/scripts/diff-coverage.sh:*), Bash(mkdir -p:*), Read, Grep, Glob
 ---
 
 # nomistakes
@@ -25,6 +25,7 @@ You run a few scripts, call the Workflow once (again only after a restart), run 
   - **report:** review only. Nobody edits code and no questions are asked; the tests still run.
   - **full:** review every changed file, not only those changed since the last run.
   - **run:** after the tests, also run the app and check the screens the change touches (step 5a). It combines with the other two.
+  - **lite:** for small changes, when speed matters more than the last bit of depth. One reviewer checks bugs, structure and conciseness in one pass and fixes only what's certain. There's no verifier, no recheck and no baseline build. Only the related unit tests run, and coverage isn't measured. Large changes and changes to sensitive paths go to the full review automatically. Run the full mode once before a feature's final commit.
 
 ## Limits (never exceed)
 - The Workflow enforces its own: 3 rounds, 12 agents, 15 fixes and 4 builds per fix round.
@@ -38,7 +39,7 @@ You run a few scripts, call the Workflow once (again only after a restart), run 
 - Uninstall an app from a simulator.
 - Use anything listed under NEVER_USE, or a simulator the config doesn't name.
 - Deploy anything.
-- Edit code yourself. Code changes go through the Workflow's fixer.
+- Edit code yourself. Code changes go through the Workflow's fixer. The one exception is tests the user (or you, per step 3's rules) chose to add in step 5b.
 - Run the app any other way than the config's Runtime section says, or stop a server, simulator or browser tab the run didn't start.
 
 ## 0. Brief (no tool call)
@@ -52,7 +53,9 @@ Write a short brief from what this conversation already knows. 2 to 8 bullets, p
 If the conversation has no context about the change (for example, /nomistakes is the first thing in the session), write "No brief: review from the diff alone." Never invent intent. The brief goes into every agent's prompt as `args.brief`.
 
 ## 1. Preflight (one call)
-Run `S/scripts/preflight.sh` with Bash timeout 600000 (it may run a quick baseline build). Add `--full` if the arguments say full, and `--scratch <this session's scratchpad>` if the session has one.
+Run `S/scripts/preflight.sh` with Bash timeout 600000 (it may run a quick baseline build). Add `--full` if the arguments say full, `--lite` if they say lite, and `--scratch <this session's scratchpad>` if the session has one.
+
+**In lite mode, read the LITE line first.** If it says `escalate (…)`, tell the user in one line ("Too big or too sensitive for lite: …; running the full review"). Then run preflight again without `--lite` and continue as a full run.
 
 It prints `KEY: value` lines ending with `STATUS:`. Act on STATUS:
 - `noconfig` → draft `.claude/nomistakes.md` per `S/references/repo-config.md`, show it, get the user's OK, write it, then run preflight again. If the user declines, run preflight with `--no-config`.
@@ -78,6 +81,7 @@ Call the Workflow tool with `scriptPath: WORKFLOW` and these `args` (a JSON obje
 - `build`: leave it out if BUILD is none.
 - `baseline`: include only if BASELINE is `parallel`.
 - `baselineFailed`: include only if BASELINE starts with `fail`.
+- **Lite:** `"mode": "lite"`, without `baseline`, `baselineFailed` or `tiny`. If the result's `escalate` isn't empty, the agent stopped before editing anything. Tell the user why in one line, run preflight again without `--lite`, and do a full run.
 - `security`: include only if SECURITY starts with `yes`. The bugs reviewer (or the combined one) then also applies `lenses/security.md`; there's no extra agent.
 - **If WORKFLOW is INLINE:** Read `S/workflow.js` and pass it as `script`. Replace `lensDir` with `"lenses": {"bugs": …, "structure": …, "concise": …}` holding the text of LENSDIR's three files, plus `"security": …` with `security.md`'s text when SECURITY is yes.
 
@@ -121,12 +125,13 @@ If `stop` says files changed during the run, that the fixer failed, or that ther
 If `apply` isn't empty and fewer than 2 restarts have run:
 1. Wait for the background tests to finish first; two builds at once fight over the build folder.
 2. `NOW=$(S/scripts/snapshot.sh)`. If NOW isn't the last `finalTree`, tell the user files changed and use NOW.
-3. Call the Workflow again with the same `scriptPath` and `args`, but with `"mode": "decisions"`, `"beforeTree": NOW`, `"apply": [...]`, the updated ledger, and no `baseline`. It applies the decisions, rechecks that change, and stops within its limits.
+3. Call the Workflow again with the same `scriptPath` and `args`, but with `"mode": "decisions"`, `"beforeTree": NOW`, `"apply": [...]`, the updated ledger, and no `baseline`. In lite mode also pass `"lite": true`: the decisions are applied without a recheck, and the tests check them. It applies the decisions, rechecks that change, and stops within its limits.
 4. Go back to step 3 with the new result. Only new items become questions. Re-run the test rows that cover files the decisions touched.
 
 ## 5. Tests
 1. **Find related tests:** `S/scripts/related-tests.sh HEADSHA $(S/scripts/snapshot.sh)` prints SOURCE and TESTFILE lines.
 2. **Pick rows:** run each TESTROW whose paths match a changed file. Package and unit rows first, UI rows last.
+   - **Lite:** run only the `related` rows. List the matching `all` rows (UI, integration, rules…) on the Checks line as "not run (lite)". If no row runs at all, run the build instead: `S/scripts/run.sh <limit> -- bash BUILD_SCRIPT`. A compile error in a file the lite reviewer fixed means that fix gets reverted (step 4).
    - **`all`** → the command without a filter.
    - **`related`** → fill the row's filter with the SUITES of the related TESTFILEs that belong to that row's test target.
      - For runners that filter by file, use the test files instead.
@@ -134,6 +139,11 @@ If `apply` isn't empty and fewer than 2 restarts have run:
      - If nothing was found, run the whole row and note it.
 3. **Run each row:** `S/scripts/run.sh <limit> -- <command words…>`.
    - The `--` form keeps quoted arguments intact. Use the string form only for `&&` chains.
+   - **Coverage (full mode only; not in lite, and not when CONFIG's Tests section says `Coverage: off`).** Add the runner's coverage flag so step 5b can see which changed lines ran. Delete an old bundle at the same path first, since xcodebuild refuses to overwrite one.
+     - `xcodebuild test` → append `-enableCodeCoverage YES -resultBundlePath <LENSDIR's folder>/coverage/<row>.xcresult`
+     - `swift test` → append `--enable-code-coverage`; the coverage is then in that package directory
+     - `jest` or `vitest` → append `--coverage --coverageReporters=lcov`; the file is `coverage/lcov.info`
+     - other runners → no flag; their changed files count as "no coverage data"
    - Rows longer than 570 s: run with `run_in_background` and wait for the notification.
    - `RESULT: infra` → retry once.
 4. **Failure:** read the failing test and the first error.
@@ -142,7 +152,34 @@ If `apply` isn't empty and fewer than 2 restarts have run:
      - re-run the row once;
      - report the fix as reverted.
    - **Otherwise** it's a P1 finding about the user's change ("`<test>` fails: <error>"). Ask about it if a restart is left; otherwise report it.
-5. **Coverage note:** list changed source files whose SOURCE line says `none`.
+5. **Coverage note:** list changed source files whose SOURCE line says `none`. In full mode, step 5b replaces this with measured coverage.
+
+## 5b. Coverage (full mode, after the tests pass)
+Skip this in lite and report mode, or when no row produced coverage.
+1. **Measure (one call):**
+   ```
+   S/scripts/diff-coverage.sh HEADSHA $(S/scripts/snapshot.sh) [--xcresult <bundle>]… [--swiftpm <package dir>]… [--lcov <file>]…
+   ```
+   It prints:
+   - `COVERAGE: N of M changed executable lines run by tests`
+   - one `FILE` line per file, with its uncovered ranges
+   - `CODE` blocks showing those lines
+   - `NODATA` for changed files no coverage source includes
+2. **Judge each uncovered range yourself** from the CODE shown; read more only if you must.
+   - **Worth a test:** logic, meaning a branch, a calculation, a state change, data mapping, an error path, or the line a nomistakes fix changed.
+   - **Not worth one:** layout and view code exercised by UI tests, logging, trivial forwarding, unreachable defensive code.
+   - For each range worth a test, write the missing case in one line, for example "remaining() when spending is over the limit".
+3. **Decide what to add,** at most one AskUserQuestion call (multiSelect, one option per missing case, at most 4; list the rest in the report).
+   - Answer it yourself only if the conversation already settles it: the user asked for tests, or the repo's rules forbid adding them unasked. In that second case, ask.
+   - Report mode: list the missing cases, nothing else.
+4. **Add the chosen tests yourself**, in the existing test file for that type, in its style. Add a new file only where the project picks up new files on its own.
+   - Run the row again with only those tests. They must pass.
+   - If a test covers a nomistakes fix, prove it would catch the bug:
+     - run `S/scripts/snapshot.sh --revert <fix treeBefore> <fix treeAfter> <files>` and confirm the test fails;
+     - then `S/scripts/snapshot.sh --apply <same args>` to restore the fix.
+
+     A test that doesn't fail without the fix doesn't count: say so in the report.
+   - List what you added under "Tests added".
 
 ## 5a. Runtime check (only with `run`)
 The app is run for real and one agent uses the screens the change touches. Nothing is edited, so this runs in report mode too.
@@ -184,7 +221,7 @@ EOF
 
 Print the body followed by finish.sh's lines:
 ```
-nomistakes · <repo>@<branch> · <N> files +a −d · <rounds> rounds (stopped: <reason>)
+nomistakes[ lite] · <repo>@<branch> · <N> files +a −d · <rounds> rounds (stopped: <reason>)
 Verdict: READY | READY WITH NOTES | NOT READY (<n> blocking)
 Fixed (k)        <severity> <path:line> — <title>     ("Would fix" in report mode)
 Answered by the parent   <title> → <answer> — <reason>
@@ -195,7 +232,9 @@ Checks           precheck ✓/✗ · build ✓/✗ · <row> <passed>/<total> ✓
 Security         checklist applied (<files from SECURITY>)   (only when SECURITY was yes)
 Runtime          <screen> ✓ · <screen> <n> finding(s) · …   or   skipped: <why>   (only with run)
                  <severity> <screen> — <title> — <screenshot path>
-No test covers   <files>
+Coverage         <N>/<M> changed lines run by tests · untested logic: <path:lines — missing case> …   (full mode)
+Tests added      <test> — <what it checks> — fails without the fix ✓/✗   (only when step 5b added some)
+No test covers   <files>   (lite and report mode, or files with no coverage data)
 Cost             <agents> agents · <tokens>k tokens · review loop <s> s · build/tests <s> s
 Re-stage, Undo, History   (finish.sh's RESTAGE, UNDO and HISTORY lines)
 ```
@@ -206,8 +245,8 @@ Verdict rules:
   - a failing build or test
   - a verified runtime finding at P0–P2
   - a precheck P0
-  - the bugs lens, combined reviewer, recheck, verifier or fixer missing from the run (`degraded`)
-- **READY WITH NOTES:** only P3, minor or pre-existing items are left; the quality lens is missing; tests were skipped; the build wasn't verified; or a runtime check was asked for and skipped, cut short, or left only P3, minor or unverified findings.
+  - the bugs lens, combined reviewer, lite reviewer, recheck, verifier or fixer missing from the run (`degraded`)
+- **READY WITH NOTES:** only P3, minor or pre-existing items are left; a lite run skipped `all` test rows; untested logic you chose not to cover; the quality lens is missing; tests were skipped; the build wasn't verified; or a runtime check was asked for and skipped, cut short, or left only P3, minor or unverified findings.
 - **READY:** nothing else open, and the build and tests passed.
 
 Mention that undo also reverts any edits the user made while the run was going.
@@ -224,4 +263,4 @@ Read the report against the brief and the conversation, then decide:
 Stay within the restart limit. When it's reached, report what's left instead of looping.
 
 ## Without the Workflow tool
-Run the same algorithm yourself with the Agent tool, using `subagent_type` `nomistakes-reviewer`, `nomistakes-fixer` and `nomistakes-runner`. `S/workflow.js` is the spec: same prompts, schemas, routing and limits.
+Run the same algorithm yourself with the Agent tool, using `subagent_type` `nomistakes-reviewer`, `nomistakes-fixer`, `nomistakes-runner` and `nomistakes-lite`. `S/workflow.js` is the spec: same prompts, schemas, routing and limits.

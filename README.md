@@ -7,7 +7,7 @@ General purpose repo to get you started with AI development
 | Path | What it is |
 |---|---|
 | [`claude/skills/nomistakes/`](claude/skills/nomistakes/README.md) | `/nomistakes`: pre-commit review with specialist agents, a capped auto-fix loop, the related tests, and optionally a check of the running app |
-| `claude/agents/nomistakes-*.md` | The reviewer, fixer, runner and runtime agents the skill uses |
+| `claude/agents/nomistakes-*.md` | The reviewer, fixer, runner, runtime and lite agents the skill uses |
 | `claude/settings/nomistakes-hooks.json` | A hook that warns before Claude commits files nomistakes hasn't reviewed |
 
 ### /nomistakes
@@ -15,7 +15,8 @@ General purpose repo to get you started with AI development
 A review loop for your uncommitted changes. Specialist agents review the diff and fix what they find, within hard limits. You're asked only about what needs your decision. The run ends with the build, the tests related to what changed, and a verdict.
 
 ```
-/nomistakes            review, fix, ask, test
+/nomistakes            review, fix, ask, test, measure coverage
+/nomistakes lite       fast pass for small changes: one reviewer, certain fixes only, related unit tests
 /nomistakes report     same review, but nothing is edited and nothing is asked
 /nomistakes full       also re-review files already reviewed in an earlier run
 /nomistakes run        also run the app and check the screens the change touches
@@ -35,11 +36,19 @@ The arguments combine: `/nomistakes report run` reviews, tests and runs the app 
 4. **Verify.** A skeptic tries to refute every finding that would lead to a fix or a question. Only what survives goes on.
 5. **Fix and recheck.** One fixer applies the confirmed fixes, taking a snapshot after each and building afterwards. A reviewer then rechecks the patch. The loop stops after 3 rounds, 12 agents, or 15 fixes in a round.
 6. **Questions.** Anything that changes behaviour, or that the reviewers disagree on, is asked rather than fixed. The session answers from the conversation when it can and asks you the rest. Your answers are remembered: "leave as is" isn't asked again until that code changes, and "intentional" becomes a waiver in the repo's config.
-7. **Tests.** It finds the tests related to the changed files and runs them. A fix that breaks a test is reverted.
+7. **Tests and coverage.** It finds the tests related to the changed files and runs them. A fix that breaks a test is reverted. In full mode the tests run with coverage, the report says which changed lines no test runs, and you're asked whether to add tests for the untested logic. A test written for a fix must fail with the fix undone.
 8. **Runtime check** (only with `run`). The app is started against a test backend, in an iOS simulator or at a local address for the browser. One agent signs in and uses the screens whose files the change touches, in the variations the repo lists (orientation, window width, language). Every finding comes with a screenshot, which the session looks at before the finding counts. Nothing found here is auto-fixed.
 9. **Report.** A verdict (READY, READY WITH NOTES or NOT READY), what was fixed, what's still open, the checks, the cost in agents and tokens, and a one-line undo.
 
 It never stages, commits or pushes.
+
+**Lite mode** (`/nomistakes lite`) is for small changes:
+- one reviewer checks bugs, structure and conciseness in one pass and fixes only what's certain;
+- there's no verifier, recheck or baseline build;
+- only the related unit tests run, and coverage isn't measured;
+- changes over 80 lines, changes to sensitive paths, and changes to public APIs, persisted formats or access rules go to the full review instead.
+
+Use it while iterating, and the full mode before a feature's final commit.
 
 #### Per-repo config
 
