@@ -57,7 +57,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 
 - Naming: `Foo.swift` → suite `FooTests` (struct name inside the file; one file may hold several suites).
 - Needs: e.g. a local database or emulator (the script starts it), Node.
-- Coverage: on   <!-- full runs add the runner's coverage flag (xcodebuild, swift test, jest, vitest) and report untested changed lines; "off" skips it -->
+- Coverage: on   <!-- "/nomistakes commit" adds the runner's coverage flag (xcodebuild, swift test, jest, vitest) and reports untested changed lines; "off" skips it -->
 
 ## Never use
 - e.g. simulator "My iPad" for UI tests: it holds the owner's real session.

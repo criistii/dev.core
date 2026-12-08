@@ -259,7 +259,7 @@ fi
 # command isn't one of the known slow toolchains.
 BASELINE=none
 if [ $lite = 1 ]; then
-  BASELINE="skipped (lite: the test run builds)"
+  BASELINE="skipped (lite: built at the end)"
 elif [ -n "$BUILDCMD" ]; then
   BASELINE=parallel
   last_build=""

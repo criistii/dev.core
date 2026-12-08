@@ -45,7 +45,7 @@ const LENS_ROLE = {
 const MODEL = { bugs: 'opus', quality: 'sonnet', combined: 'opus', verifier: 'opus', fixer: 'sonnet', runner: 'haiku', lite: 'opus' }
 const EFFORT = { bugs: 'high', quality: 'medium', combined: 'high', verifier: 'high', fixer: 'medium', runner: 'low', lite: 'medium' }
 // Lite mode: one agent reviews with all checklists and applies only certain fixes, in one
-// pass. No verifier, no recheck; the main session's build and related tests check the fixes.
+// pass. No verifier, no recheck; the main session's build checks the fixes.
 const LITE_TOOL_BUDGET = 12
 const HASH_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
@@ -755,7 +755,7 @@ if (A.mode === 'decisions') {
   if (!items.length) { R.stop = 'no decisions to apply'; return finish() }
   const tasks = items.map(d => fixTask(remember(Object.assign({ origin: 'introduced', lens: 'you' }, d), 'pending')))
   if (!(await runFixer(tasks, 'your decisions'))) return finish()
-  if (A.lite) { R.stop = 'lite: decisions applied (no recheck; the tests check them)'; return finish() }
+  if (A.lite) { R.stop = 'lite: decisions applied (no recheck; the build checks them)'; return finish() }
   round = 1
 } else if (A.baseline === 'parallel' && buildArgs) {
   // Started now, awaited only before the first fix: the build overlaps the review.

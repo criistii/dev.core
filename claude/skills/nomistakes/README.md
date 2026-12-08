@@ -1,14 +1,17 @@
 # /nomistakes
 
-A Claude Code skill to run before committing. Specialist agents review your uncommitted changes and fix what they find, in a loop with hard limits. You're asked only about things that need your decision. The run ends with the build and the tests related to what changed.
+A Claude Code skill to run before committing. Specialist agents review your uncommitted changes and fix what they find, in a loop with hard limits. You're asked only about things that need your decision. The run ends with the build. `/nomistakes commit` runs every test and commits when they all pass.
 
 ```
-/nomistakes            review, fix, ask, test, measure coverage
-/nomistakes lite       fast pass for small changes: one reviewer, certain fixes only, related unit tests
+/nomistakes            review, fix, ask, build
+/nomistakes lite       fast pass for small changes: one reviewer, certain fixes only, one build
 /nomistakes report     same review, but nothing is edited and nothing is asked
 /nomistakes full       also re-review files already reviewed in an earlier run
 /nomistakes run        also run the app and check the screens the change touches
+/nomistakes commit     review what's left, run every test, measure coverage, commit when all pass
 ```
+
+Tests run only in commit mode: once per batch of work, on the reviewed code, instead of after every review.
 
 ## Protocol
 The session that invokes `/nomistakes` is the **parent thread**, and the review loop is the **worker**.
@@ -35,9 +38,11 @@ The session that invokes `/nomistakes` is the **parent thread**, and the review 
      - at most 3 rounds; the lowest severity fixed rises from P3 to P2 to none;
      - at most 12 agents;
      - at most 15 fixes and 4 builds per round.
-3. **Questions.** Tests start in the background while you answer. Your answers can apply a fix, leave the code as is, or mark it intentional (it's added to the repo's waiver list). Only what your answers changed is re-reviewed, at most 2 times. Answers are remembered.
-4. **Tests.** `scripts/related-tests.sh` finds the related tests by naming convention and by references to the changed types. Rows marked `all` in the config always run in full.
-5. **Coverage** (full mode). The tests run with coverage on: xcodebuild, `swift test`, Jest and Vitest are supported. `scripts/diff-coverage.sh` then reports which changed lines no test ran. The session sorts untested logic (branches, calculations, data mapping, error paths) from code that doesn't need a unit test, and asks whether to add tests for the missing cases. A test written for a nomistakes fix has to fail with that fix undone, or it doesn't count.
+3. **Questions.** Your answers can apply a fix, leave the code as is, or mark it intentional (it's added to the repo's waiver list). Only what your answers changed is re-reviewed, at most 2 times. Answers are remembered.
+4. **Build.** Full mode builds in the review loop (the baseline, then after each round of fixes). Lite builds once at the end. No tests run.
+5. **Commit** (only with `commit`). It reviews anything no earlier run reviewed, then runs every test row in the config, without filters, with coverage on (not in lite). xcodebuild, `swift test`, Jest and Vitest are supported.
+   - **All pass:** `scripts/diff-coverage.sh` reports which changed lines no test ran, and the untested logic is listed (nothing is asked and no tests are added). Then it commits, one commit per feature unless the repo's rules say otherwise, staging explicit paths and splitting shared files by patch. It never pushes.
+   - **A test fails:** a nomistakes fix that broke it is reverted (fixes are kept in `fixes.json` until the next commit). Anything else is repaired through the fixer, or asked about when it isn't clear whether the code or the test is wrong. Only the failing rows run again. Nothing is committed; run `/nomistakes commit` again to review the repair and test once more.
 6. **Runtime check** (only with `run`, and only in a repo whose config has a "Runtime" section). The config's `start` command gets the app running against a test backend, in an iOS simulator or at a local address for the browser. One agent (Sonnet) signs in and uses the screens whose paths the change touches, with a screenshot for every finding. The config's `stop` command takes it all down. The main session looks at each screenshot before a finding counts. Nothing is auto-fixed.
 7. **Report** (`scripts/finish.sh`). It shows:
    - the verdict;
@@ -47,19 +52,18 @@ The session that invokes `/nomistakes` is the **parent thread**, and the review 
    - files to re-stage;
    - a one-line undo.
 
-It never stages, commits or pushes.
+It stages and commits only in commit mode, and never pushes.
 
 ## Lite mode
 `/nomistakes lite` is for small changes, when speed matters more than the last bit of depth.
 - **One reviewer** (Opus, medium effort, `nomistakes-lite`) applies all three checklists in one pass, plus the security checklist on sensitive paths. It gets 40 lines of context around each change and a budget of about 12 tool calls.
 - **It fixes only what's certain:** one obvious, local, behaviour-preserving fix. Everything else is reported, with the reason it wasn't fixed. That's the stand-in for the skeptic.
-- **No verifier, no recheck, no baseline build.** The related unit tests build the code and check the fixes. A fix that breaks the build or a test is reverted.
-- **Not run:** the `all` test rows (UI, integration, rules) and the coverage check. The report lists them, so the verdict is READY WITH NOTES at best.
+- **No verifier, no recheck, no baseline build.** One build at the end checks the fixes, and a fix that breaks it is reverted. Tests run in commit mode.
 - **Escalation to the full review:**
   - changes over the config's `lite diff` limit (80 lines by default), or touching sensitive paths, are sent there by preflight;
   - the reviewer itself stops, before editing anything, when the change alters a public API, a persisted format or access rules.
 
-Use lite while iterating, and the full mode once before a feature's final commit.
+Use lite while iterating, the full mode once before a feature's final commit, and `/nomistakes commit` once for the batch.
 
 ## Per-repo config
 The first run in a repo drafts `.claude/nomistakes.md` and asks you to confirm it. The config holds:
@@ -78,6 +82,7 @@ See `references/repo-config.md` for the template. Commit this file in that repo.
 Run state lives in each repo's `.git/nomistakes/`, which git never tracks:
 - the staged workflow and context
 - `ledger.json` (your answers)
+- `fixes.json` (the fixes made since the last commit, for commit mode)
 - `last-run.json` (which file versions were reviewed)
 - `history.jsonl` (cost per run)
 - `last-report.md`

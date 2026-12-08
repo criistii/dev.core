@@ -2,8 +2,11 @@
 # nomistakes: wrap up a run.
 #
 #   finish.sh --before TREE --verdict VERDICT [--mode review|report] [--partial]
-#             [--agents N] [--tokens N] [--seconds N] [--build-seconds N]  < report-body.md
+#             [--agents N] [--tokens N] [--seconds N] [--build-seconds N] [--fixed FILE]  < report-body.md
 #   --tokens is the raw token count (the sum of the workflows' subagent_tokens), not thousands.
+#   --fixed is a JSON array of the run's fixed items (path, title, treeBefore, treeAfter, files).
+#   They're added to fixes.json, so "/nomistakes commit" can revert one that breaks a test.
+#   fixes.json keeps only the fixes made on top of the current HEAD.
 #
 # Takes the final snapshot (refs/worktree/nomistakes/after), records which file versions
 # were reviewed so the next run skips them while unchanged (not with --partial, i.e. when a
@@ -12,7 +15,7 @@
 set -o pipefail
 
 S=$(cd "$(dirname "$0")/.." && pwd)
-before=""; verdict=""; mode=review; partial=0; agents=0; tokens=0; seconds=0; bsecs=""
+before=""; verdict=""; mode=review; partial=0; agents=0; tokens=0; seconds=0; bsecs=""; fixed=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --before) before=$2; shift ;;
@@ -23,6 +26,7 @@ while [ $# -gt 0 ]; do
     --tokens) tokens=$2; shift ;;
     --seconds) seconds=$2; shift ;;
     --build-seconds) bsecs=$2; shift ;;
+    --fixed) fixed=$2; shift ;;
     *) echo "finish.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -33,6 +37,11 @@ done
 case "$tokens" in ''|*[!0-9]*) echo "finish.sh: --tokens must be a whole number of tokens, e.g. 253418" >&2; exit 2 ;; esac
 if [ "${agents:-0}" -gt 0 ] && [ "$tokens" -lt 1000 ]; then
   echo "finish.sh: --tokens $tokens looks like thousands; pass the raw subagent_tokens sum (e.g. ${tokens}000 or the exact number). Nothing was written." >&2
+  exit 2
+fi
+
+if [ -n "$fixed" ] && ! perl -MJSON::PP -e 'local $/; open(my $fh, "<", $ARGV[0]) or exit 1; ref(eval { decode_json(<$fh>) }) eq "ARRAY" or exit 1' "$fixed"; then
+  echo "finish.sh: --fixed $fixed isn't a readable JSON array. Nothing was written." >&2
   exit 2
 fi
 
@@ -59,6 +68,19 @@ if [ $partial = 0 ]; then
     ' "$DATE" "$HEADSHA" "$before" "$AFTER" "$verdict" "$mode" > "$GITDIR/last-run.json.tmp" &&
     mv "$GITDIR/last-run.json.tmp" "$GITDIR/last-run.json"
 fi
+
+# Fixes made on top of HEAD, kept for "/nomistakes commit"; those from older commits are dropped.
+{ [ -f "$GITDIR/fixes.json" ] && cat "$GITDIR/fixes.json" || echo '[]'; } |
+  perl -MJSON::PP -e '
+    my ($head, $new) = @ARGV; local $/;
+    my $all = eval { decode_json(<STDIN>) } || []; $all = [] unless ref $all eq "ARRAY";
+    my @keep = grep { ref $_ eq "HASH" && ($_->{head} // "") eq $head } @$all;
+    if ($new ne "") {
+      open(my $fh, "<", $new) or die; my $add = decode_json(<$fh>);
+      push @keep, map { { %$_, head => $head } } grep { ref $_ eq "HASH" } @$add;
+    }
+    print JSON::PP->new->canonical->pretty->encode(\@keep);
+  ' "$HEADSHA" "$fixed" > "$GITDIR/fixes.json.tmp" && mv "$GITDIR/fixes.json.tmp" "$GITDIR/fixes.json" || exit 2
 
 nfiles=$(git -c core.quotePath=false diff --name-only -M "$HEADSHA" "$AFTER" -- . ':(exclude,glob).claude/**' | wc -l | tr -d ' ')
 perl -MJSON::PP -e '
