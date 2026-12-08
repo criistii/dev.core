@@ -120,7 +120,7 @@ Everything else is read by the review agents as plain text.
   - The `command` (plus any "also" rows whose paths changed) is written to `.git/nomistakes/run/build.sh`.
   - The baseline build runs inside preflight when it's quick, and otherwise in parallel with the review.
   - The fixer runs the same script after each fix round.
-- **Tests:** after the loop, each row whose `paths` match a changed file runs. `related` rows get a filter built from `scripts/related-tests.sh`; `all` rows run unfiltered.
+- **Tests:** only `/nomistakes commit` runs them: every row, unfiltered, after the review.
 - **Runtime:** only with `/nomistakes run`, after the tests. The main session reads this section itself: it runs `start`, hands the matching Screens rows to one agent that uses the app on the `target`, then runs `stop`. Findings are reported with a screenshot and never auto-fixed.
 - **Sensitive paths:** when a file under review matches, preflight prints `SECURITY: yes` and the bugs reviewer also applies `lenses/security.md`. List only paths where access or personal data is really at stake; matching everything just makes every run heavier.
 - **Waivers:** an "intentional" answer appends one line under "Intentional (waivers)".

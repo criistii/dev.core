@@ -107,7 +107,6 @@ Those runs used default agents. In real Plate runs with the custom agents, which
 | `scripts/snapshot.sh` | Working-tree snapshots, revert or re-apply one change |
 | `scripts/run.sh` | Runs a build or test with a time limit; prints `RESULT: ok/fail/infra/timeout` |
 | `scripts/precheck.sh` | Cross-repo checks: conflict markers, secrets, build output, large files |
-| `scripts/related-tests.sh` | Finds the tests related to the changed files |
 | `scripts/diff-coverage.sh` | Which changed lines the tests ran, from an `.xcresult`, a SwiftPM package or an lcov file |
 | `scripts/finish.sh` | Final snapshot, review record, history, saved report, undo line |
 | `scripts/commit-hook.sh` | The commit reminder hook |
