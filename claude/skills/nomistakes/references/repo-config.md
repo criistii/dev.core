@@ -94,7 +94,7 @@ The main session reads it, and so does every review agent, verbatim. Commit it o
 - `command` (prints `SEVERITY|path:line|message` per issue)
 
 ## Limits
-- max diff before asking: 1500 changed lines or 30 files
+- max diff before asking: 1500 changed lines
 - tiny diff: 40 changed lines   <!-- at or below this, one combined reviewer replaces the two lenses -->
 - lite diff: 80 changed lines   <!-- "/nomistakes lite" sends bigger changes to the full review -->
 

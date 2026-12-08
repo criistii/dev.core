@@ -64,7 +64,7 @@ if [ ! -f "$CONFIG" ]; then
 fi
 say CONFIG "${CONFIG:-none}"
 
-BUILD=""; LIMIT=570; MAXLINES=1500; MAXFILES=30; TINYMAX=40; LITEMAX=80
+BUILD=""; LIMIT=570; MAXLINES=1500; TINYMAX=40; LITEMAX=80
 SKIPS=(); PRECHECKS=(); EXTRAS=(); TESTROWS=(); NEVER=(); SENSITIVE=()
 if [ -n "$CONFIG" ]; then
   while IFS=$'\t' read -r k v rest; do
@@ -75,7 +75,6 @@ if [ -n "$CONFIG" ]; then
       precheck) PRECHECKS+=("$v") ;;
       extra) EXTRAS+=("$v"$'\t'"$rest") ;;
       maxlines) MAXLINES=$v ;;
-      maxfiles) MAXFILES=$v ;;
       tiny) TINYMAX=$v ;;
       lite) LITEMAX=$v ;;
       testrow) TESTROWS+=("$v") ;;
@@ -105,11 +104,8 @@ if [ -n "$CONFIG" ]; then
     sec ~ /^sensitive/ { t = ticks($0); if (t != "") { n = split(t, a, "\t"); for (i = 1; i <= n; i++) print "sensitive\t" a[i] }; next }
     sec ~ /^prechecks/ && /^- *`/ { t = ticks($0); split(t, a, "\t"); print "precheck\t" a[1]; next }
     sec ~ /^limits/ && /max diff/ {
-      if (match($0, /[0-9]+/)) {
-        print "maxlines\t" substr($0, RSTART, RLENGTH)
-        rest = substr($0, RSTART + RLENGTH)
-        if (match(rest, /[0-9]+/)) print "maxfiles\t" substr(rest, RSTART, RLENGTH)
-      }
+      # Only the changed-line limit counts; a file count after it (older configs) is ignored.
+      if (match($0, /[0-9]+/)) print "maxlines\t" substr($0, RSTART, RLENGTH)
       next
     }
     sec ~ /^limits/ && /tiny/ { if (match($0, /[0-9]+/)) print "tiny\t" substr($0, RSTART, RLENGTH); next }
@@ -200,7 +196,6 @@ fi
 
 SIZE=go
 [ "$lines" -gt "$MAXLINES" ] && SIZE="ask-size: $lines changed lines (limit $MAXLINES)"
-[ ${#FOCUS[@]} -gt "$MAXFILES" ] && SIZE="ask-size: ${#FOCUS[@]} files (limit $MAXFILES)"
 
 # --- stage: workflow copy, checklists, context, build script ---------------------------
 rm -rf "$RUN"
